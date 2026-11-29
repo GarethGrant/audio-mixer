@@ -5,11 +5,24 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#0f1115">
 <meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Mixer">
 <meta name="mobile-web-app-capable" content="yes">
 <title>Audio Mixer</title>
+<meta name="description" content="Fade music in and out, six decks at once. Tap Install to add it to your phone.">
+<!-- Link preview (WhatsApp, iMessage, etc.) -->
+<meta property="og:type" content="website">
+<meta property="og:title" content="Audio Mixer">
+<meta property="og:description" content="Fade music in and out, six decks at once. Tap Install to add it to your phone.">
+<meta property="og:url" content="https://garethgrant.github.io/audio-mixer/">
+<meta property="og:image" content="https://garethgrant.github.io/audio-mixer/og-image.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icon.svg" type="image/svg+xml">
-<link rel="apple-touch-icon" href="icon.svg">
+<link rel="icon" href="icon-192.png" type="image/png" sizes="192x192">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
 <style>
   :root {
     --bg: #0f1115;
@@ -146,6 +159,37 @@
   }
   .toast.show { opacity: 1; }
 
+  /* ---------- Install prompt ---------- */
+  .install-bar {
+    display: none; align-items: center; gap: 12px; flex-wrap: wrap;
+    margin: 12px 12px 0; padding: 12px 14px; border-radius: var(--radius);
+    background: linear-gradient(90deg, #1b2a44, #1d2333); border: 1px solid #2f4a7a;
+  }
+  .install-bar.show { display: flex; }
+  .install-bar img { width: 40px; height: 40px; border-radius: 9px; flex: none; }
+  .install-bar .txt { flex: 1; min-width: 160px; }
+  .install-bar .txt b { display: block; }
+  .install-bar .txt span { color: var(--muted); font-size: 13px; }
+  .btn.primary { background: #4f9dff; border-color: #4f9dff; color: #0b1220; font-weight: 600; }
+  .btn.primary:not(:disabled):hover { background: #6aaeff; border-color: #6aaeff; }
+  .install-bar .close { background: none; border: 0; color: var(--muted); font-size: 18px; min-height: 36px; min-width: 36px; }
+
+  .sheet-backdrop {
+    position: fixed; inset: 0; z-index: 60; background: #000a;
+    display: none; align-items: flex-end; justify-content: center;
+  }
+  .sheet-backdrop.show { display: flex; }
+  .sheet {
+    width: 100%; max-width: 440px; margin: 12px; padding: 20px 20px 16px;
+    margin-bottom: max(12px, env(safe-area-inset-bottom));
+    background: var(--panel); border: 1px solid var(--border); border-radius: 16px;
+  }
+  .sheet h2 { margin: 0 0 12px; font-size: 18px; }
+  .sheet ol { margin: 0 0 16px; padding-left: 22px; line-height: 1.9; }
+  .sheet .share-ico { display: inline-block; vertical-align: -4px; width: 20px; height: 20px; fill: #4f9dff; }
+  .sheet .note { color: var(--muted); font-size: 13px; margin: 0 0 14px; }
+  .sheet .btn { width: 100%; }
+
   @media (max-width: 480px) {
     .master input[type=range] { width: 110px; }
     .brand { width: 100%; }
@@ -164,6 +208,28 @@
   <div class="top-actions">
     <button class="btn" id="fadeAll" title="Fade out every playing deck using its own fade-out time">Fade out all</button>
     <button class="btn danger" id="stopAll">Stop all</button>
+  </div>
+</div>
+
+<div class="install-bar" id="installBar">
+  <img src="icon-192.png" alt="">
+  <div class="txt"><b>Install Audio Mixer</b><span>Add it to your home screen. Works offline like a normal app.</span></div>
+  <button class="btn primary" id="installBtn">Install</button>
+  <button class="close" id="installClose" aria-label="Dismiss">&#x2715;</button>
+</div>
+
+<div class="sheet-backdrop" id="iosSheet">
+  <div class="sheet">
+    <h2>Install on iPhone / iPad</h2>
+    <ol>
+      <li>Tap the <b>Share</b> button
+        <svg class="share-ico" viewBox="0 0 24 24"><path d="M12 2l4.5 4.5-1.4 1.4L13 5.8V15h-2V5.8L8.9 7.9 7.5 6.5zM5 10h3v2H6v8h12v-8h-2v-2h3a1 1 0 011 1v10a1 1 0 01-1 1H5a1 1 0 01-1-1V11a1 1 0 011-1z"/></svg>
+        in Safari</li>
+      <li>Scroll down and tap <b>Add to Home Screen</b></li>
+      <li>Tap <b>Add</b></li>
+    </ol>
+    <p class="note" id="iosNote">If you opened this link inside WhatsApp, first tap <b>⋯</b> or the compass icon and choose <b>Open in Safari</b>.</p>
+    <button class="btn" id="iosClose">Got it</button>
   </div>
 </div>
 
@@ -686,6 +752,47 @@
   if ('serviceWorker' in navigator && /^https?:$/.test(location.protocol)) {
     navigator.serviceWorker.register('sw.js').catch(() => {});
   }
+
+  // ---------- Install prompt ----------
+  const installBar = $('#installBar'), installBtn = $('#installBtn'), iosSheet = $('#iosSheet');
+  const isStandalone = matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+  const ua = navigator.userAgent;
+  const isIOS = /iPad|iPhone|iPod/.test(ua) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  const isMobile = isIOS || /Android/i.test(ua);
+  const dismissed = (() => { try { return localStorage.getItem('audioMixer.installDismissed') === '1'; } catch (e) { return false; } })();
+  let deferredPrompt = null;
+
+  // Android / Chrome / Edge: the browser tells us when the app can be installed
+  window.addEventListener('beforeinstallprompt', ev => {
+    ev.preventDefault();
+    deferredPrompt = ev;
+    if (!isStandalone && !dismissed) installBar.classList.add('show');
+  });
+  window.addEventListener('appinstalled', () => { installBar.classList.remove('show'); toast('Installed — open it from your home screen'); });
+
+  // iPhone / iPad: no install event, so show instructions instead
+  if (isIOS && !isStandalone && !dismissed) installBar.classList.add('show');
+  // Other mobile browsers (e.g. WhatsApp's built-in browser) may never fire the event — still offer help
+  else if (isMobile && !isStandalone && !dismissed) setTimeout(() => { if (!deferredPrompt) installBar.classList.add('show'); }, 2500);
+
+  installBtn.onclick = async () => {
+    if (deferredPrompt) {
+      deferredPrompt.prompt();
+      const choice = await deferredPrompt.userChoice.catch(() => null);
+      deferredPrompt = null;
+      if (choice && choice.outcome === 'accepted') installBar.classList.remove('show');
+    } else if (isIOS) {
+      iosSheet.classList.add('show');
+    } else {
+      toast('Open this page in Chrome, then tap ⋮ → "Install app" or "Add to Home screen"');
+    }
+  };
+  $('#installClose').onclick = () => {
+    installBar.classList.remove('show');
+    try { localStorage.setItem('audioMixer.installDismissed', '1'); } catch (e) {}
+  };
+  $('#iosClose').onclick = () => iosSheet.classList.remove('show');
+  iosSheet.addEventListener('click', ev => { if (ev.target === iosSheet) iosSheet.classList.remove('show'); });
 })();
 </script>
 </body>
