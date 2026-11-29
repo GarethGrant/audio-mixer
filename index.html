@@ -1,0 +1,692 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0f1115">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<title>Audio Mixer</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icon.svg">
+<style>
+  :root {
+    --bg: #0f1115;
+    --panel: #181b22;
+    --panel-2: #20242d;
+    --border: #2a2f3a;
+    --text: #e8eaf0;
+    --muted: #8a90a0;
+    --danger: #ff5c5c;
+    --radius: 12px;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; background: var(--bg); color: var(--text); }
+  body {
+    font: 14px/1.35 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    -webkit-tap-highlight-color: transparent;
+    padding-bottom: env(safe-area-inset-bottom);
+  }
+  button, input { font: inherit; color: inherit; }
+  button { cursor: pointer; }
+  button:disabled { opacity: .35; cursor: default; }
+
+  /* ---------- Top bar ---------- */
+  .topbar {
+    position: sticky; top: 0; z-index: 10;
+    display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px;
+    padding: 10px 16px; padding-top: max(10px, env(safe-area-inset-top));
+    background: rgba(15,17,21,.92); backdrop-filter: blur(8px);
+    border-bottom: 1px solid var(--border);
+  }
+  .brand { font-weight: 700; font-size: 16px; letter-spacing: .02em; margin-right: auto; }
+  .master { display: flex; align-items: center; gap: 8px; color: var(--muted); }
+  .master input[type=range] { width: 140px; accent-color: #e8eaf0; }
+  .master .val { width: 3.2em; text-align: right; color: var(--text); font-variant-numeric: tabular-nums; }
+  .top-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+
+  .btn {
+    min-height: 40px; padding: 0 14px; border-radius: 9px;
+    background: var(--panel-2); border: 1px solid var(--border);
+    display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+    white-space: nowrap; user-select: none;
+    transition: background .12s, border-color .12s, transform .06s;
+  }
+  .btn:not(:disabled):hover { border-color: #3a404d; background: #262b35; }
+  .btn:not(:disabled):active { transform: scale(.97); }
+  .btn.small { min-height: 34px; padding: 0 10px; }
+  .btn.danger { border-color: #5a2a2a; }
+  .btn.danger:not(:disabled):hover { background: #3a1f22; }
+  .btn svg { width: 16px; height: 16px; fill: currentColor; flex: none; }
+
+  /* ---------- Deck grid ---------- */
+  .decks {
+    display: grid; gap: 12px; padding: 12px;
+    grid-template-columns: 1fr;
+  }
+  @media (min-width: 720px)  { .decks { grid-template-columns: repeat(2, 1fr); } }
+  @media (min-width: 1180px) { .decks { grid-template-columns: repeat(3, 1fr); } }
+
+  .deck {
+    --accent: #4f9dff;
+    position: relative; overflow: hidden;
+    background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius);
+    padding: 14px 14px 12px; display: flex; flex-direction: column; gap: 10px;
+    transition: border-color .2s, box-shadow .2s;
+  }
+  .deck.playing { border-color: color-mix(in srgb, var(--accent) 55%, var(--border)); box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 25%, transparent); }
+  .deck.dragover { border-color: var(--accent); border-style: dashed; }
+  .deck input[type=range] { accent-color: var(--accent); }
+
+  /* Fade-level bar along the top edge of each deck */
+  .fadebar { position: absolute; left: 0; right: 0; top: 0; height: 4px; background: #0003; }
+  .fadefill { height: 100%; width: 0; background: var(--accent); transition: width .08s linear; }
+
+  .deck-head { display: flex; align-items: center; gap: 10px; min-width: 0; }
+  .num {
+    flex: none; width: 30px; height: 30px; border-radius: 8px;
+    display: grid; place-items: center; font-weight: 700;
+    background: color-mix(in srgb, var(--accent) 22%, transparent); color: var(--accent);
+  }
+  .title-wrap { flex: 1; min-width: 0; }
+  .title { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .title.empty { color: var(--muted); font-weight: 500; }
+  .status { font-size: 12px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums; }
+  .status.live { color: var(--accent); }
+  .icon-btn {
+    flex: none; min-height: 34px; min-width: 34px; padding: 0 10px; border-radius: 8px;
+    background: var(--panel-2); border: 1px solid var(--border);
+  }
+  .icon-btn:hover { border-color: #3a404d; }
+  .icon-btn.remove { padding: 0; color: var(--muted); }
+  .icon-btn.remove:hover { color: var(--danger); }
+
+  .seek { width: 100%; margin: 0; }
+  .times { display: flex; justify-content: space-between; font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; margin-top: 2px; }
+
+  .transport { display: grid; grid-template-columns: 1fr auto 1fr 1fr; gap: 8px; }
+  .transport .btn { padding: 0 10px; }
+  .btn.play.on { background: color-mix(in srgb, var(--accent) 25%, var(--panel-2)); border-color: var(--accent); }
+  .btn.fadein { border-color: color-mix(in srgb, var(--accent) 45%, var(--border)); }
+
+  .row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; color: var(--muted); }
+  .row label { white-space: nowrap; }
+  .row .grow { flex: 1; min-width: 70px; }
+  .row .val { width: 3.2em; text-align: right; color: var(--text); font-variant-numeric: tabular-nums; }
+  .row .spacer { flex: 1; }
+  input[type=number] {
+    width: 4.2em; min-height: 34px; padding: 0 6px; text-align: center;
+    background: var(--bg); border: 1px solid var(--border); border-radius: 7px;
+  }
+  input[type=number]:focus { outline: none; border-color: var(--accent); }
+  .unit { margin-left: -4px; }
+
+  .vu { width: 54px; height: 8px; border-radius: 4px; background: #0006; overflow: hidden; }
+  .vu-fill { height: 100%; width: 0; background: linear-gradient(90deg, #3ecf8e 0 65%, #ffc145 65% 85%, #ff5c5c 85%); background-size: 54px 100%; }
+
+  .chk { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; }
+  .chk input { width: 18px; height: 18px; accent-color: var(--accent); margin: 0; }
+
+  .btn.auto.on { background: color-mix(in srgb, var(--accent) 25%, var(--panel-2)); border-color: var(--accent); color: var(--text); }
+
+  .divider { height: 1px; background: var(--border); margin: 0 -14px; }
+
+  .add-tile {
+    min-height: 120px; border: 1px dashed var(--border); border-radius: var(--radius);
+    background: transparent; color: var(--muted); font-size: 15px;
+  }
+  .add-tile:hover { color: var(--text); border-color: #3a404d; }
+
+  .toast {
+    position: fixed; left: 50%; bottom: max(20px, env(safe-area-inset-bottom)); transform: translateX(-50%);
+    background: #2a2f3a; color: var(--text); padding: 10px 16px; border-radius: 10px;
+    box-shadow: 0 6px 24px #0008; opacity: 0; pointer-events: none; transition: opacity .2s; z-index: 50;
+    max-width: calc(100vw - 32px);
+  }
+  .toast.show { opacity: 1; }
+
+  @media (max-width: 480px) {
+    .master input[type=range] { width: 110px; }
+    .brand { width: 100%; }
+  }
+</style>
+</head>
+<body>
+
+<div class="topbar">
+  <div class="brand">Audio Mixer</div>
+  <div class="master">
+    <label for="master">Master</label>
+    <input id="master" type="range" min="0" max="100" value="100">
+    <span class="val" id="masterVal">100%</span>
+  </div>
+  <div class="top-actions">
+    <button class="btn" id="fadeAll" title="Fade out every playing deck using its own fade-out time">Fade out all</button>
+    <button class="btn danger" id="stopAll">Stop all</button>
+  </div>
+</div>
+
+<main class="decks" id="decks">
+  <button class="add-tile" id="addDeck">+ Add deck</button>
+</main>
+
+<div class="toast" id="toast"></div>
+
+<template id="deckTpl">
+  <section class="deck">
+    <div class="fadebar" title="Current fade level"><div class="fadefill"></div></div>
+
+    <div class="deck-head">
+      <span class="num"></span>
+      <div class="title-wrap">
+        <div class="title empty">No track loaded</div>
+        <div class="status">Tap Open or drop a file here</div>
+      </div>
+      <button class="icon-btn load" title="Open a track">Open</button>
+      <button class="icon-btn remove" title="Remove this deck" aria-label="Remove deck">&#x2715;</button>
+      <input type="file" class="file" accept="audio/*,.mp3,.m4a,.aac,.wav,.ogg,.flac,.opus" hidden>
+    </div>
+
+    <div>
+      <input type="range" class="seek" min="0" max="1000" value="0" step="1" disabled aria-label="Position">
+      <div class="times"><span class="elapsed">0:00</span><span class="remaining">-0:00</span></div>
+    </div>
+
+    <div class="transport">
+      <button class="btn play" disabled>
+        <svg class="i-play" viewBox="0 0 24 24"><path d="M7 4.5v15l13-7.5z"/></svg>
+        <svg class="i-pause" viewBox="0 0 24 24" style="display:none"><path d="M6 4h4.5v16H6zM13.5 4H18v16h-4.5z"/></svg>
+        <span class="play-label">Play</span>
+      </button>
+      <button class="btn stop" disabled title="Stop instantly and rewind" aria-label="Stop">
+        <svg viewBox="0 0 24 24"><path d="M6 6h12v12H6z"/></svg>
+      </button>
+      <button class="btn fadein" disabled>Fade in</button>
+      <button class="btn fadeout" disabled>Fade out</button>
+    </div>
+
+    <div class="row">
+      <label>Level</label>
+      <input type="range" class="level grow" min="0" max="100" value="100" aria-label="Deck level">
+      <span class="val level-val">100%</span>
+      <div class="vu" title="Output meter"><div class="vu-fill"></div></div>
+    </div>
+
+    <div class="row">
+      <label>Fade in</label>
+      <input type="number" class="fi" min="0" max="600" step="0.5" inputmode="decimal"><span class="unit">s</span>
+      <span class="spacer"></span>
+      <label>Fade out</label>
+      <input type="number" class="fo" min="0" max="600" step="0.5" inputmode="decimal"><span class="unit">s</span>
+    </div>
+
+    <div class="divider"></div>
+
+    <div class="row">
+      <button class="btn small fadeto" disabled title="Gradually fade to the chosen level and keep playing">Fade to</button>
+      <input type="range" class="ftpct grow" min="0" max="100" value="30" aria-label="Fade-to level">
+      <span class="val ftpct-val">30%</span>
+      <label>over</label>
+      <input type="number" class="fts" min="0" max="600" step="0.5" inputmode="decimal"><span class="unit">s</span>
+    </div>
+
+    <div class="row">
+      <button class="btn small auto" disabled title="Fade in, play, then fade out and stop automatically">Auto run</button>
+      <input type="number" class="total" min="0.1" max="180" step="0.5" inputmode="decimal" aria-label="Auto run length in minutes"><span class="unit">min</span>
+      <span class="spacer"></span>
+      <label class="chk"><input type="checkbox" class="loop"> Loop</label>
+    </div>
+  </section>
+</template>
+
+<script>
+(() => {
+  'use strict';
+
+  const ACCENTS = ['#4f9dff', '#ff7a59', '#3ecf8e', '#c77dff', '#ffc145', '#ff5fa2', '#36d1dc', '#a3e635'];
+  const DEFAULTS = { fadeIn: 5, fadeOut: 8, fadeToPct: 30, fadeToSecs: 10, totalMin: 3, level: 100, loop: false };
+  const STORE_KEY = 'audioMixer.v1';
+  const START_DECKS = 6;
+
+  const $ = (sel, el = document) => el.querySelector(sel);
+  const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
+  const pctToGain = p => Math.pow(p / 100, 2);   // perceptual taper for level sliders
+
+  function fmt(sec) {
+    if (!isFinite(sec) || sec < 0) sec = 0;
+    sec = Math.floor(sec);
+    const h = Math.floor(sec / 3600), m = Math.floor((sec % 3600) / 60), s = sec % 60;
+    return (h ? h + ':' + String(m).padStart(2, '0') : m) + ':' + String(s).padStart(2, '0');
+  }
+  function fmtShort(sec) { return sec >= 60 ? fmt(sec) : Math.ceil(sec) + 's'; }
+
+  let toastTimer;
+  function toast(msg) {
+    const t = $('#toast');
+    t.textContent = msg; t.classList.add('show');
+    clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.remove('show'), 3200);
+  }
+
+  // ---------- Audio context (created on first tap, as browsers require) ----------
+  let ctx = null, master = null, masterPct = 100;
+  function ensureCtx() {
+    if (!ctx) {
+      ctx = new (window.AudioContext || window.webkitAudioContext)();
+      master = ctx.createGain();
+      master.gain.value = pctToGain(masterPct);
+      master.connect(ctx.destination);
+      // iOS: play even when the ring/silent switch is on
+      try { if (navigator.audioSession) navigator.audioSession.type = 'playback'; } catch (e) {}
+    }
+    if (ctx.state !== 'running') ctx.resume().catch(() => {});
+    return ctx;
+  }
+
+  // ---------- Deck ----------
+  const decks = [];
+
+  class Deck {
+    constructor(settings) {
+      this.s = Object.assign({}, DEFAULTS, settings || {});
+      this.audio = new Audio();
+      this.audio.preload = 'auto';
+      this.audio.loop = !!this.s.loop;
+      this.audio.setAttribute('playsinline', '');
+      this.url = null;
+      this.loaded = false;
+      this.plan = [];      // scheduled fade segments on the audio clock
+      this.base = 0;       // fader value before the first segment
+      this.planEnd = 0;
+      this.stopAt = null;  // audio-clock time at which to stop (after a fade out)
+      this.auto = false;
+      this.dragging = false;
+      this.build();
+    }
+
+    // Audio graph: <audio> -> fader (fades) -> trim (level slider) -> analyser -> master
+    ensureGraph() {
+      ensureCtx();
+      if (this.src) return;
+      this.src = ctx.createMediaElementSource(this.audio);
+      this.fader = ctx.createGain();
+      this.fader.gain.value = 0;
+      this.trim = ctx.createGain();
+      this.trim.gain.value = pctToGain(this.s.level);
+      this.analyser = ctx.createAnalyser();
+      this.analyser.fftSize = 1024;
+      this.buf = new Float32Array(this.analyser.fftSize);
+      this.src.connect(this.fader).connect(this.trim).connect(this.analyser).connect(master);
+    }
+
+    get playing() { return this.loaded && !this.audio.paused; }
+
+    gainAt(t) {
+      let v = this.base;
+      for (const p of this.plan) {
+        if (t < p.t0) return v;
+        if (t < p.t0 + p.dur) {
+          const a = Math.sqrt(p.from), b = Math.sqrt(p.to);
+          const x = a + (b - a) * (t - p.t0) / p.dur;
+          return x * x;
+        }
+        v = p.to;
+      }
+      return v;
+    }
+    currentGain() { return ctx && this.fader ? this.gainAt(ctx.currentTime) : 0; }
+
+    // Schedule a chain of fades on the audio thread so they stay smooth
+    // even if the screen locks or the tab goes to the background.
+    // segs: [{ to: 0..1, dur: seconds, delay: seconds-before-start, label }]
+    setPlan(segs) {
+      this.ensureGraph();
+      const g = this.fader.gain, now = ctx.currentTime, cur = this.gainAt(now);
+      g.cancelScheduledValues(0);
+      g.setValueAtTime(cur, now);
+      this.base = cur; this.plan = []; this.stopAt = null;
+      let t = now, v = cur;
+      for (const s of segs) {
+        t += s.delay || 0;
+        const dur = Math.max(0.02, s.dur);
+        g.setValueAtTime(v, t);
+        // Equal-loudness-ish curve: interpolate in sqrt space, approximate with short linear ramps
+        const n = clamp(Math.ceil(dur * 10), 2, 600);
+        const a = Math.sqrt(v), b = Math.sqrt(s.to);
+        for (let i = 1; i <= n; i++) {
+          const x = a + (b - a) * (i / n);
+          g.linearRampToValueAtTime(x * x, t + dur * (i / n));
+        }
+        this.plan.push({ t0: t, dur, from: v, to: s.to, label: s.label });
+        t += dur; v = s.to;
+      }
+      this.planEnd = t;
+    }
+    setGain(v) { this.ensureGraph(); this.base = v; this.plan = []; this.stopAt = null;
+      const g = this.fader.gain; g.cancelScheduledValues(0); g.setValueAtTime(v, ctx.currentTime); }
+    holdGain() { this.setGain(this.currentGain()); }
+
+    async startAudio() {
+      this.ensureGraph();
+      if (!this.audio.paused) return true;
+      try { await this.audio.play(); return true; }
+      catch (e) { toast('Could not play this file: ' + (e.message || e.name)); this.setGain(0); return false; }
+    }
+
+    // ---- Actions ----
+    load(file) {
+      if (!file) return;
+      if (!/^audio\//.test(file.type) && !/\.(mp3|m4a|aac|wav|ogg|oga|flac|opus|webm)$/i.test(file.name)) {
+        toast('That does not look like an audio file'); return;
+      }
+      this.stop();
+      if (this.url) URL.revokeObjectURL(this.url);
+      this.url = URL.createObjectURL(file);
+      this.audio.src = this.url;
+      this.audio.load();
+      this.loaded = true;
+      this.name = file.name.replace(/\.[^.]+$/, '');
+      this.el.title.textContent = this.name;
+      this.el.title.title = file.name;
+      this.el.title.classList.remove('empty');
+      this.setEnabled(true);
+      this.ensureGraph();   // the Open tap counts as the user gesture that unlocks audio
+    }
+
+    togglePlay() {
+      if (!this.loaded) return;
+      this.auto = false;
+      if (this.playing) {
+        this.holdGain();
+        this.audio.pause();
+      } else {
+        this.ensureGraph();
+        if (this.currentGain() < 0.02) this.setGain(1); else this.holdGain();
+        this.startAudio();
+      }
+    }
+
+    stop() {
+      this.auto = false;
+      if (this.fader) this.setGain(0);
+      this.audio.pause();
+      if (this.loaded) { try { this.audio.currentTime = 0; } catch (e) {} }
+    }
+
+    fadeIn() {
+      if (!this.loaded) return;
+      this.auto = false;
+      this.ensureGraph();
+      if (!this.playing) this.setGain(this.audio.currentTime > 0 ? this.currentGain() : 0);
+      this.setPlan([{ to: 1, dur: this.s.fadeIn, label: 'Fading in' }]);
+      this.startAudio();
+    }
+
+    fadeOut() {
+      if (!this.playing) return;
+      this.auto = false;
+      this.setPlan([{ to: 0, dur: this.s.fadeOut, label: 'Fading out' }]);
+      this.stopAt = this.planEnd;
+    }
+
+    fadeTo() {
+      if (!this.loaded) return;
+      this.auto = false;
+      this.ensureGraph();
+      if (!this.playing) this.setGain(this.audio.currentTime > 0 ? this.currentGain() : 0);
+      const to = pctToGain(this.s.fadeToPct);
+      this.setPlan([{ to, dur: this.s.fadeToSecs, label: 'Fading to ' + this.s.fadeToPct + '%' }]);
+      if (to <= 0) this.stopAt = this.planEnd;
+      this.startAudio();
+    }
+
+    toggleAuto() {
+      if (!this.loaded) return;
+      if (this.auto) {           // cancel: keep playing at the current level
+        this.auto = false;
+        this.holdGain();
+        return;
+      }
+      this.ensureGraph();
+      if (!this.playing) this.setGain(this.audio.currentTime > 0 ? this.currentGain() : 0);
+      const total = Math.max(1, this.s.totalMin * 60);
+      let fi = this.s.fadeIn, fo = this.s.fadeOut;
+      if (fi + fo > total) { const k = total / (fi + fo); fi *= k; fo *= k; }
+      const hold = total - fi - fo;
+      this.setPlan([
+        { to: 1, dur: fi, label: 'Auto · fading in' },
+        { to: 0, dur: fo, delay: hold, label: 'Auto · fading out' },
+      ]);
+      this.stopAt = this.planEnd;
+      this.auto = true;
+      this.startAudio();
+    }
+
+    remove() {
+      this.stop();
+      if (this.src) { try { this.src.disconnect(); this.analyser.disconnect(); } catch (e) {} }
+      if (this.url) URL.revokeObjectURL(this.url);
+      this.root.remove();
+      decks.splice(decks.indexOf(this), 1);
+      renumber(); save();
+    }
+
+    // ---- UI ----
+    build() {
+      const root = $('#deckTpl').content.firstElementChild.cloneNode(true);
+      this.root = root;
+      const q = c => $(c, root);
+      this.el = {
+        num: q('.num'), title: q('.title'), status: q('.status'),
+        load: q('.load'), remove: q('.remove'), file: q('.file'),
+        seek: q('.seek'), elapsed: q('.elapsed'), remaining: q('.remaining'),
+        play: q('.play'), iPlay: q('.i-play'), iPause: q('.i-pause'), playLabel: q('.play-label'),
+        stop: q('.stop'), fadein: q('.fadein'), fadeout: q('.fadeout'),
+        level: q('.level'), levelVal: q('.level-val'), vu: q('.vu-fill'), fadefill: q('.fadefill'),
+        fi: q('.fi'), fo: q('.fo'), fadeto: q('.fadeto'), ftpct: q('.ftpct'), ftpctVal: q('.ftpct-val'),
+        fts: q('.fts'), auto: q('.auto'), total: q('.total'), loop: q('.loop'),
+      };
+      const e = this.el, s = this.s;
+
+      e.level.value = s.level; e.levelVal.textContent = s.level + '%';
+      e.fi.value = s.fadeIn; e.fo.value = s.fadeOut;
+      e.ftpct.value = s.fadeToPct; e.ftpctVal.textContent = s.fadeToPct + '%';
+      e.fts.value = s.fadeToSecs; e.total.value = s.totalMin; e.loop.checked = s.loop;
+
+      e.load.onclick = () => { ensureCtx(); e.file.click(); };
+      e.file.onchange = () => { this.load(e.file.files[0]); e.file.value = ''; };
+      e.remove.onclick = () => {
+        if (this.loaded && !confirm('Remove this deck?')) return;
+        this.remove();
+      };
+
+      e.play.onclick = () => this.togglePlay();
+      e.stop.onclick = () => this.stop();
+      e.fadein.onclick = () => this.fadeIn();
+      e.fadeout.onclick = () => this.fadeOut();
+      e.fadeto.onclick = () => this.fadeTo();
+      e.auto.onclick = () => this.toggleAuto();
+
+      e.seek.addEventListener('input', () => {
+        this.dragging = true;
+        const d = this.audio.duration;
+        if (isFinite(d)) e.elapsed.textContent = fmt(d * e.seek.value / 1000);
+      });
+      e.seek.addEventListener('change', () => {
+        const d = this.audio.duration;
+        if (isFinite(d)) this.audio.currentTime = d * e.seek.value / 1000;
+        this.dragging = false;
+      });
+
+      e.level.addEventListener('input', () => {
+        s.level = +e.level.value; e.levelVal.textContent = s.level + '%';
+        if (this.trim) this.trim.gain.setTargetAtTime(pctToGain(s.level), ctx.currentTime, 0.03);
+      });
+      e.level.addEventListener('change', save);
+      e.ftpct.addEventListener('input', () => { s.fadeToPct = +e.ftpct.value; e.ftpctVal.textContent = s.fadeToPct + '%'; });
+      e.ftpct.addEventListener('change', save);
+
+      const num = (input, key, lo, hi) => input.addEventListener('change', () => {
+        let v = parseFloat(input.value);
+        if (!isFinite(v)) v = DEFAULTS[key];
+        v = clamp(v, lo, hi); input.value = v; s[key] = v; save();
+      });
+      num(e.fi, 'fadeIn', 0, 600); num(e.fo, 'fadeOut', 0, 600);
+      num(e.fts, 'fadeToSecs', 0, 600); num(e.total, 'totalMin', 0.1, 180);
+
+      e.loop.onchange = () => { s.loop = e.loop.checked; this.audio.loop = s.loop; save(); };
+
+      this.audio.addEventListener('ended', () => { if (!this.audio.loop) this.stop(); });
+      this.audio.addEventListener('error', () => {
+        if (this.loaded) toast('This browser cannot play "' + (this.name || 'that file') + '"');
+      });
+
+      // Drag & drop a file onto the deck (desktop)
+      root.addEventListener('dragover', ev => { ev.preventDefault(); root.classList.add('dragover'); });
+      root.addEventListener('dragleave', () => root.classList.remove('dragover'));
+      root.addEventListener('drop', ev => {
+        ev.preventDefault(); root.classList.remove('dragover');
+        const f = ev.dataTransfer.files && ev.dataTransfer.files[0];
+        if (f) { ensureCtx(); this.load(f); }
+      });
+    }
+
+    setEnabled(on) {
+      const e = this.el;
+      [e.play, e.stop, e.fadein, e.fadeout, e.fadeto, e.auto, e.seek].forEach(b => b.disabled = !on);
+    }
+
+    setAccent(color) { this.root.style.setProperty('--accent', color); }
+
+    tick() {
+      const e = this.el, a = this.audio;
+      const playing = this.playing;
+      const now = ctx ? ctx.currentTime : 0;
+
+      // Stop after a fade out finishes
+      if (this.stopAt != null && ctx && now >= this.stopAt) { this.stop(); }
+
+      this.root.classList.toggle('playing', playing);
+      e.play.classList.toggle('on', playing);
+      e.iPlay.style.display = playing ? 'none' : '';
+      e.iPause.style.display = playing ? '' : 'none';
+      e.playLabel.textContent = playing ? 'Pause' : 'Play';
+      e.auto.classList.toggle('on', this.auto);
+      e.auto.textContent = this.auto ? 'Cancel auto' : 'Auto run';
+
+      const d = a.duration, t = a.currentTime;
+      if (!this.dragging) {
+        e.seek.value = isFinite(d) && d > 0 ? Math.round(t / d * 1000) : 0;
+        e.elapsed.textContent = fmt(t);
+      }
+      e.remaining.textContent = isFinite(d) ? '-' + fmt(d - t) : '-0:00';
+
+      const g = this.currentGain();
+      e.fadefill.style.width = (playing ? Math.sqrt(g) * 100 : 0) + '%';
+
+      // Output meter
+      let level = 0;
+      if (playing && this.analyser) {
+        this.analyser.getFloatTimeDomainData(this.buf);
+        let sum = 0; for (let i = 0; i < this.buf.length; i++) sum += this.buf[i] * this.buf[i];
+        const rms = Math.sqrt(sum / this.buf.length);
+        level = clamp((20 * Math.log10(rms + 1e-9) + 48) / 48, 0, 1);  // -48 dB .. 0 dB
+      }
+      e.vu.style.width = (level * 100) + '%';
+
+      // Status line
+      let status, live = false;
+      if (!this.loaded) status = 'Tap Open or drop a file here';
+      else if (!playing) status = t > 0.05 ? 'Paused' : 'Ready';
+      else {
+        live = true;
+        const pct = Math.round(Math.sqrt(g) * 100) + '%';
+        const seg = this.plan.find(p => now < p.t0 + p.dur);
+        if (seg && now >= seg.t0) {
+          status = seg.label + ' · ' + fmtShort(seg.t0 + seg.dur - now) + ' · ' + pct;
+        } else if (seg && this.auto) {
+          status = 'Auto · fade out in ' + fmt(seg.t0 - now) + ' · ends in ' + fmt(this.planEnd - now);
+        } else {
+          status = 'Playing · ' + pct;
+        }
+      }
+      if (e.status.textContent !== status) e.status.textContent = status;
+      e.status.classList.toggle('live', live);
+    }
+  }
+
+  // ---------- App ----------
+  const grid = $('#decks'), addBtn = $('#addDeck');
+
+  function addDeck(settings) {
+    const d = new Deck(settings);
+    decks.push(d);
+    grid.insertBefore(d.root, addBtn);
+    renumber();
+    return d;
+  }
+  function renumber() {
+    decks.forEach((d, i) => { d.el.num.textContent = i + 1; d.setAccent(ACCENTS[i % ACCENTS.length]); });
+  }
+
+  function save() {
+    try {
+      localStorage.setItem(STORE_KEY, JSON.stringify({ master: masterPct, decks: decks.map(d => d.s) }));
+    } catch (e) {}
+  }
+  function restore() {
+    try { return JSON.parse(localStorage.getItem(STORE_KEY)) || null; } catch (e) { return null; }
+  }
+
+  const saved = restore();
+  if (saved && typeof saved.master === 'number') masterPct = saved.master;
+  const list = saved && Array.isArray(saved.decks) && saved.decks.length ? saved.decks : [];
+  for (let i = 0; i < Math.max(START_DECKS, list.length); i++) addDeck(list[i]);
+
+  const masterEl = $('#master'), masterVal = $('#masterVal');
+  masterEl.value = masterPct; masterVal.textContent = masterPct + '%';
+  masterEl.addEventListener('input', () => {
+    masterPct = +masterEl.value; masterVal.textContent = masterPct + '%';
+    if (master) master.gain.setTargetAtTime(pctToGain(masterPct), ctx.currentTime, 0.03);
+  });
+  masterEl.addEventListener('change', save);
+
+  addBtn.onclick = () => { const d = addDeck(); save(); d.root.scrollIntoView({ behavior: 'smooth', block: 'nearest' }); };
+  $('#fadeAll').onclick = () => decks.forEach(d => d.fadeOut());
+  $('#stopAll').onclick = () => decks.forEach(d => d.stop());
+
+  // UI refresh loop (visual only — fades themselves run on the audio clock)
+  function frame() { decks.forEach(d => d.tick()); requestAnimationFrame(frame); }
+  requestAnimationFrame(frame);
+  // Backup loop so "stop after fade out" still happens when the screen is off
+  setInterval(() => {
+    if (!ctx) return;
+    decks.forEach(d => { if (d.stopAt != null && ctx.currentTime >= d.stopAt) d.stop(); });
+    updateWakeLock();
+  }, 500);
+
+  // Keep the screen awake while anything is playing (supported browsers)
+  let wakeLock = null, wantLock = false;
+  async function updateWakeLock() {
+    const any = decks.some(d => d.playing);
+    if (!('wakeLock' in navigator) || any === wantLock && (!any || wakeLock)) return;
+    wantLock = any;
+    try {
+      if (any && !wakeLock && document.visibilityState === 'visible') {
+        wakeLock = await navigator.wakeLock.request('screen');
+        wakeLock.addEventListener('release', () => { wakeLock = null; });
+      } else if (!any && wakeLock) { await wakeLock.release(); wakeLock = null; }
+    } catch (e) { wakeLock = null; }
+  }
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') { wantLock = false; updateWakeLock(); if (ctx) ctx.resume().catch(() => {}); }
+  });
+
+  // Offline / install support when served over http(s)
+  if ('serviceWorker' in navigator && /^https?:$/.test(location.protocol)) {
+    navigator.serviceWorker.register('sw.js').catch(() => {});
+  }
+})();
+</script>
+</body>
+</html>
